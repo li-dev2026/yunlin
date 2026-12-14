@@ -1,0 +1,13 @@
+# IDEA
+.idea/
+*.iml
+out/
+
+# maven
+target/
+
+# 日志
+*.log
+
+# 本地敏感配置
+# 不要把数据库真实密码、密钥提交
