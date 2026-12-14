@@ -2,14 +2,14 @@ spring:
   application:
     name: yunlin
   datasource:
-    url: jdbc:mysql://localhost:3306/course_platform
+    url: jdbc:mysql://localhost:3306/yunlin
     username: root
-    password: 1234 #mysql密码示例
+    password: Lby05083013 #mysql密码示例
   data:
     redis:
       host: localhost
-      port: 6379
-      password: 1234 #redis密码示例
+      port: 6380
+      password:  #redis密码示例
       lettuce:
         pool:
           max-active: 8
