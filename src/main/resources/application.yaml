@@ -4,7 +4,7 @@ spring:
   datasource:
     url: jdbc:mysql://localhost:3306/yunlin
     username: root
-    password: Lby05083013 #mysql密码示例
+    password: 123456 #mysql密码示例
   data:
     redis:
       host: localhost

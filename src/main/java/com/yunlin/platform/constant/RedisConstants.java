@@ -16,4 +16,17 @@ public class RedisConstants {
     public static final String LOGIN_TOKEN_KEY = "login:token:";
     public static final Duration LOGIN_TOKEN_TTL = Duration.ofMinutes(30);
     public static final String LOGIN_USER_KEY = "login:user:";
+
+    // ---------------- 门店缓存 ----------------
+    public static final String CACHE_SHOP_KEY = "cache:shop:";
+    public static final String GEO_SHOP_KEY = "geo:shop";
+    public static final Duration CACHE_SHOP_TTL = Duration.ofMinutes(30);
+    public static final Duration CACHE_NULL_TTL = Duration.ofMinutes(2);
+    public static final String CACHE_HOT_SHOP_KEY = "cache:hot:shop:";
+    public static final String LOCK_SHOP_KEY = "lock:shop:";
+
+    /* ---------------- 互动 ---------------- */
+    public static final String SHOP_FAV_KEY = "shop:fav:";
+    public static final String HOT_SHOP_RANK_KEY = "hot:shop:rank";
+    public static final String FOLLOW_KEY = "follows:";
 }
