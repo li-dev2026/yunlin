@@ -29,4 +29,13 @@ public class RedisConstants {
     public static final String SHOP_FAV_KEY = "shop:fav:";
     public static final String HOT_SHOP_RANK_KEY = "hot:shop:rank";
     public static final String FOLLOW_KEY = "follows:";
+
+    /* ---------------- 秒杀与订单 ---------------- */
+    public static final String STOCK_VOUCHER_KEY = "stock:voucher:";
+    public static final String SECKILL_ORDER_KEY = "seckill:order:";
+    public static final String VOUCHER_CODE_KEY = "voucher:code:";
+    public static final String ORDER_DELAY_QUEUE = "queue:order:delay";
+
+    /* ---------------- 限流 ---------------- */
+    public static final String LIMIT_API_KEY = "limit:api:";
 }

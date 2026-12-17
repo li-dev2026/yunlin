@@ -124,7 +124,10 @@ public class shopCacheServiceImpl implements ShopCacheService {
 
     @Override
     public void evict(Long shopId) {
-
+        localCache.invalidate(shopId);
+        // 只删冷缓存，热点键留给预热流程重建，避免活动门店被穿透
+        stringRedisTemplate.delete(RedisConstants.CACHE_SHOP_KEY + shopId);
+        log.debug("门店缓存已清除 shopId={}", shopId);
     }
 
     @Override
