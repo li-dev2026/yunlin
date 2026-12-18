@@ -54,8 +54,8 @@ public class ShopDetailVO {
     private String reviewSummary;
 
     /** 该门店在售团购 */
-    //private List<VoucherVO> vouchers;
+    private List<VoucherVO> vouchers;
 
     /** 最新三条评价 */
-    //private List<ReviewVO> reviews;
+    private List<ReviewVO> reviews;
 }

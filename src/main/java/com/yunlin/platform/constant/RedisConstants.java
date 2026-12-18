@@ -38,4 +38,15 @@ public class RedisConstants {
 
     /* ---------------- 限流 ---------------- */
     public static final String LIMIT_API_KEY = "limit:api:";
+    /* ---------------- 签到与统计 ---------------- */
+    public static final String SIGN_KEY = "sign:";
+    public static final Duration SIGN_TTL = Duration.ofDays(45);
+    public static final String PV_SHOP_KEY = "pv:shop:";
+    public static final String UV_SHOP_KEY = "uv:shop:";
+    public static final String DAU_KEY = "dau:";
+    public static final Duration STATS_TTL = Duration.ofDays(60);
+
+    /* ---------------- AI ---------------- */
+    public static final String AI_SUMMARY_KEY = "ai:summary:";
+    public static final Duration AI_SUMMARY_TTL = Duration.ofDays(7);
 }

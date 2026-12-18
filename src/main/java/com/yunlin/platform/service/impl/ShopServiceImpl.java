@@ -8,10 +8,11 @@ import com.yunlin.platform.constant.RedisConstants;
 import com.yunlin.platform.dto.ShopQueryDTO;
 import com.yunlin.platform.dto.ShopSaveDTO;
 import com.yunlin.platform.exception.BusinessException;
+import com.yunlin.platform.mapper.MerchantMapper;
 import com.yunlin.platform.mapper.ShopMapper;
+import com.yunlin.platform.pojo.Merchant;
 import com.yunlin.platform.pojo.Shop;
-import com.yunlin.platform.service.ShopCacheService;
-import com.yunlin.platform.service.ShopService;
+import com.yunlin.platform.service.*;
 import com.yunlin.platform.vo.HotShopVO;
 import com.yunlin.platform.vo.PageVO;
 import com.yunlin.platform.vo.ShopCardVO;
@@ -23,6 +24,8 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -31,8 +34,14 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements ShopService {
 
-    private final StringRedisTemplate stringRedisTemplate;
     private final ShopCacheService shopCacheService;
+    private final VoucherService voucherService;
+    private final ReviewService reviewService;
+    private final FollowService followService;
+    //private final StatsService statsService;
+    //private final AiService aiService;
+    private final MerchantMapper merchantMapper;
+    private final StringRedisTemplate stringRedisTemplate;
     @Override
     public PageVO<ShopCardVO> pageQuery(ShopQueryDTO query) {
         // 初始化页面数据，数据为空就走默认值，避免出错
@@ -112,9 +121,9 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements Sh
         vo.setLat(shop.getLat());
         vo.setRating(shop.getRating());
         vo.setMonthSales(shop.getMonthSales());
-        //vo.setFollowed(followService.isFollow(shopId));
+        vo.setFollowed(followService.isFollow(shopId));
         //vo.setVouchers(voucherService.listByShop(shopId));
-        //vo.setReviews(reviewService.latest(shopId, 3));
+        vo.setReviews(reviewService.latest(shopId, 3));
         //vo.setReviewSummary(aiService.summary(shopId));
 
         // 每次详情访问都记一笔：PV 自增、热度加一点，登录用户才计 UV
@@ -164,7 +173,34 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements Sh
 
     @Override
     public Long saveShop(ShopSaveDTO dto) {
-        return 0L;
+        Merchant merchant = merchantMapper.selectById(dto.getMerchantId());
+        if (merchant == null) {
+            throw new BusinessException("商家不存在");
+        }
+        if (merchant.getStatus() != null && merchant.getStatus() == 0) {
+            throw new BusinessException("商家尚未通过审核");
+        }
+        Shop shop = new Shop();
+        shop.setMerchantId(dto.getMerchantId());
+        shop.setName(dto.getName());
+        shop.setAddress(dto.getAddress());
+        shop.setLng(dto.getLng());
+        shop.setLat(dto.getLat());
+        shop.setPhone(dto.getPhone());
+        shop.setBusinessHours(dto.getBusinessHours());
+        shop.setRating(BigDecimal.ZERO);
+        shop.setMonthSales(0);
+        // 新店先待审核，审核通过再改成 1，避免脏数据直接出现在用户端
+        shop.setStatus(0);
+        shop.setCreateTime(LocalDateTime.now());
+        shop.setUpdateTime(LocalDateTime.now());
+        save(shop);
+
+        // 坐标必须同步进 GEO，否则附近门店永远搜不到这家店
+        stringRedisTemplate.opsForGeo().add(RedisConstants.GEO_SHOP_KEY,
+                new Point(dto.getLng().doubleValue(), dto.getLat().doubleValue()),
+                String.valueOf(shop.getId()));
+        return shop.getId();
     }
 
     private ShopCardVO toCardVO(Shop shop) {
