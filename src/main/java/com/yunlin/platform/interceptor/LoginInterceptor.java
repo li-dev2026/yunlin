@@ -26,13 +26,24 @@ public class LoginInterceptor implements HandlerInterceptor {
         if (CurrentHolder.getUserId() != null) {
             return true;
         }
-        response.setStatus(401);
-        if (CurrentHolder.getUserId() != null) {
+        // 团购与评价只有查询接口公开，抢券 POST /voucher/seckill 和发评价 POST /review 必须登录
+        if (isPublicGetRequest(request)) {
             return true;
         }
         response.setStatus(401);
         response.setContentType("application/json;charset=UTF-8");
         response.getWriter().write("{\"code\":401,\"msg\":\"请先登录\",\"data\":null}");
         return false;
+    }
+
+    private boolean isPublicGetRequest(HttpServletRequest request) {
+        if (!"GET".equalsIgnoreCase(request.getMethod())) {
+            return false;
+        }
+        String uri = request.getRequestURI();
+        if (uri.startsWith("/voucher/list/") || uri.matches("^/voucher/\\d+$")) {
+            return true;
+        }
+        return "/review/page".equals(uri) || "/review/latast".equals(uri);
     }
 }

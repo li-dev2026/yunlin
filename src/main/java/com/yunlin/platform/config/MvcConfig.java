@@ -33,8 +33,6 @@ public class MvcConfig implements WebMvcConfigurer {
                         "/user/code",
                         "/user/login",
                         "/shop/**",
-                        "/voucher/**",
-                        "/review/**",
                         "/stats/**",
                         "/error",
                         "/doc.html",

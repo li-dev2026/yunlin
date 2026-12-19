@@ -1,5 +1,7 @@
 package com.yunlin.platform.common;
 
+import com.yunlin.platform.exception.UnauthorizedException;
+
 /**
  * 当前登录用户上下文
  * <p>由拦截器在请求进入时写入、请求结束时清理，业务层只读不写。
@@ -33,7 +35,7 @@ public final class CurrentHolder {
     public static Long requireUserId() {
         Long userId = USER_ID.get();
         if (userId == null) {
-            throw new IllegalStateException("当前请求没有登录用户");
+            throw new UnauthorizedException("请先登录");
         }
         return userId;
     }

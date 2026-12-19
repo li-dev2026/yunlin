@@ -8,6 +8,12 @@ target/
 
 # 日志
 *.log
-
+# 本地敏感文件
+tokens.csv
+tokens*.csv
+application-local.yaml
+.env
+*.pem
+*.key
 # 本地敏感配置
 # 不要把数据库真实密码、密钥提交

@@ -19,10 +19,16 @@ import com.yunlin.platform.utils.RedisIdWorker;
 import com.yunlin.platform.vo.OrderVO;
 import com.yunlin.platform.vo.PageVO;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.security.SecureRandom;
 import java.time.Duration;
@@ -31,9 +37,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
-import java.util.stream.Collector;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class OrderServiceImpl extends ServiceImpl<VoucherOrderMapper, VoucherOrder> implements OrderService {
@@ -44,6 +50,23 @@ public class OrderServiceImpl extends ServiceImpl<VoucherOrderMapper, VoucherOrd
     private static final int CODE_LENGTH = 8;
     private static final Duration CODE_TTL = Duration.ofDays(30);
 
+    /** 超时关单后回补 Redis 库存，库存键不存在时返回 0 */
+    private static final DefaultRedisScript<Long> RESTORE_STOCK_SCRIPT = new DefaultRedisScript<>();
+
+    /** 一单一码：已存在券码直接返回，不存在才创建 */
+    private static final DefaultRedisScript<String> ISSUE_CODE_SCRIPT = new DefaultRedisScript<>();
+
+    static {
+        RESTORE_STOCK_SCRIPT.setLocation(new ClassPathResource("lua/restore_stock.lua"));
+        RESTORE_STOCK_SCRIPT.setResultType(Long.class);
+        ISSUE_CODE_SCRIPT.setLocation(new ClassPathResource("lua/issue_code.lua"));
+        ISSUE_CODE_SCRIPT.setResultType(String.class);
+    }
+
+    /** 支付超时时间（分钟），与 SeckillServiceImpl 返回的 payDeadline、延迟消息保持一致 */
+    @Value("${yunlin.order.pay-timeout-minutes:30}")
+    private int payTimeoutMinutes;
+
     private final StringRedisTemplate stringRedisTemplate;
     private final VoucherMapper voucherMapper;
     private final ShopMapper shopMapper;
@@ -53,6 +76,7 @@ public class OrderServiceImpl extends ServiceImpl<VoucherOrderMapper, VoucherOrd
     private final ShopCacheService shopCacheService;
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public VoucherOrder createOrder(Long voucherId, Long userId) {
         // 1. 查询侧判重，挡住绝大多数重复请求
         if (orderMapper.countByUserAndVoucher(voucherId, userId) > 0) {
@@ -63,6 +87,10 @@ public class OrderServiceImpl extends ServiceImpl<VoucherOrderMapper, VoucherOrd
             throw new BusinessException("已抢完");
         }
         Voucher voucher = voucherMapper.selectById(voucherId);
+        if (voucher == null) {
+            // 抛异常让事务把上面的库存扣减一起回滚
+            throw new BusinessException("团购不存在");
+        }
         VoucherOrder order = new VoucherOrder();
         order.setId(redisIdWorker.nextId("order"));
         order.setVoucherId(voucherId);
@@ -89,6 +117,11 @@ public class OrderServiceImpl extends ServiceImpl<VoucherOrderMapper, VoucherOrd
         if(!order.getUserId().equals(CurrentHolder.requireUserId())){
             throw new BusinessException("无权支付他人订单");
         }
+        // 已超过支付截止时间的订单不允许再支付，即使延迟关单消息还没消费到
+        if (order.getCreateTime() != null
+                && !LocalDateTime.now().isBefore(order.getCreateTime().plusMinutes(payTimeoutMinutes))) {
+            throw new BusinessException("订单已超过支付时间，无法支付");
+        }
         // 添加判断：只有待支付能变成已支付，避免重复回调把已核销订单改回已支付
         if (orderMapper.markPaid(orderId) == 0){
             throw new BusinessException("订单状态不允许支付");
@@ -96,7 +129,7 @@ public class OrderServiceImpl extends ServiceImpl<VoucherOrderMapper, VoucherOrd
         // 积分规则：1 元 = 1 积分， 类型变成 2 表示消费
         int points = order.getAmount() == null ? 0 : order.getAmount().intValue();
         if(points > 0){
-             pointService.add(order.getUserId(), points, 2, "消费返积分");
+            pointService.add(order.getUserId(), points, 2, "消费返积分");
         }
         // 2. 核销变了，详情页缓存要清掉，否则首页销量还停留在付款前
         Voucher voucher = voucherMapper.selectById(order.getVoucherId());
@@ -110,9 +143,9 @@ public class OrderServiceImpl extends ServiceImpl<VoucherOrderMapper, VoucherOrd
         int pageNum = Math.max(page, 1);
         int size = Math.max(1, Math.min(pageSize, 50));
         Page<VoucherOrder> result = page(new Page<>(pageNum, size),
-            Wrappers.<VoucherOrder>lambdaQuery()
-                .eq(VoucherOrder::getUserId, userId)
-                .orderByDesc(VoucherOrder::getCreateTime));
+                Wrappers.<VoucherOrder>lambdaQuery()
+                        .eq(VoucherOrder::getUserId, userId)
+                        .orderByDesc(VoucherOrder::getCreateTime));
         List<VoucherOrder> records = result.getRecords();
         if(records.isEmpty()){
             PageVO<OrderVO> empty = new PageVO<>();
@@ -136,7 +169,7 @@ public class OrderServiceImpl extends ServiceImpl<VoucherOrderMapper, VoucherOrd
         }
         PageVO<OrderVO> vo = new PageVO<>();
         vo.setTotal(result.getTotal());
-        vo.setPage(result.getTotal());
+        vo.setPage(result.getCurrent());
         vo.setPageSize(result.getSize());
         vo.setRows(rows);
         return vo;
@@ -164,11 +197,53 @@ public class OrderServiceImpl extends ServiceImpl<VoucherOrderMapper, VoucherOrd
 
 
 
+    /**
+     * 关闭超时未支付订单并回补库存，延迟队列消费者和兜底扫描任务都会调用。
+     * 用 closeIfUnpaid 的条件更新保证幂等：并发关单或关单与支付同时发生时只有一方能成功。
+     * 一人一单资格不释放，与数据库唯一索引 uk_voucher_user 的语义保持一致。
+     */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public boolean closeTimeout(Long orderId) {
-        return false;
+        VoucherOrder order = getById(orderId);
+        if (order == null || order.getStatus() == null || order.getStatus() != 1) {
+            return false;
+        }
+        LocalDateTime deadline = order.getCreateTime() == null
+                ? null : order.getCreateTime().plusMinutes(payTimeoutMinutes);
+        if (deadline == null || LocalDateTime.now().isBefore(deadline)) {
+            // 消息提前到达或兜底扫描查到还没到期的订单，不处理
+            return false;
+        }
+        if (orderMapper.closeIfUnpaid(orderId) == 0) {
+            // 已经被支付或被其他线程关闭
+            return false;
+        }
+        voucherMapper.increaseStock(order.getVoucherId());
+
+        // 数据库事务提交后再回补 Redis 库存，避免事务回滚导致 Redis 多出库存
+        Long voucherId = order.getVoucherId();
+        runAfterCommit(() -> restoreRedisStock(voucherId));
+        return true;
     }
 
+    private void restoreRedisStock(Long voucherId) {
+        try {
+            Long result = stringRedisTemplate.execute(
+                    RESTORE_STOCK_SCRIPT,
+                    List.of(RedisConstants.STOCK_VOUCHER_KEY + voucherId));
+            if (result == null || result == 0L) {
+                log.warn("Redis 库存键不存在，超时关单未回补库存，需对账 voucherId={}", voucherId);
+            }
+        } catch (Exception e) {
+            log.error("超时关单回补 Redis 库存失败，需对账 voucherId={}", voucherId, e);
+        }
+    }
+
+    /**
+     * 券码规则：只有已支付订单可以出码，一个订单只保留一个有效券码（重复调用返回同一个码），
+     * 核销成功后由 VerifyServiceImpl 删除券码映射。
+     */
     @Override
     public String issueCode(Long orderId) {
         VoucherOrder order = getById(orderId);
@@ -178,20 +253,38 @@ public class OrderServiceImpl extends ServiceImpl<VoucherOrderMapper, VoucherOrd
         if (!order.getUserId().equals(CurrentHolder.requireUserId())) {
             throw new BusinessException("无权操作他人订单");
         }
-        // 只有已支付、已核销的订单能出码；待支付和已关闭都不行
-        if (order.getStatus() == null || (order.getStatus() != 2 && order.getStatus() != 3)) {
-            throw new BusinessException("订单未支付，不能出券码");
+        if (order.getStatus() == null || order.getStatus() != 2) {
+            throw new BusinessException("只有已支付订单可以出券码");
         }
-        // 撞码概率极低，但 SETNX 能保证绝对不重复，失败就重试三次
+        String orderCodeKey = RedisConstants.ORDER_CODE_KEY + orderId;
+        // 撞码概率极低，但脚本用 SET NX 校验券码，失败就重试三次
         for (int i = 0; i < 3; i++) {
             String code = randomCode();
-            Boolean ok = stringRedisTemplate.opsForValue()
-                    .setIfAbsent(RedisConstants.VOUCHER_CODE_KEY + code, String.valueOf(orderId), CODE_TTL);
-            if (Boolean.TRUE.equals(ok)) {
-                return code;
+            String result = stringRedisTemplate.execute(
+                    ISSUE_CODE_SCRIPT,
+                    List.of(orderCodeKey, RedisConstants.VOUCHER_CODE_KEY + code),
+                    String.valueOf(orderId), code, String.valueOf(CODE_TTL.toSeconds()));
+            if (result != null) {
+                return result;
             }
         }
         throw new BusinessException("券码生成失败，请重试");
+    }
+
+    /**
+     * 当前存在事务时在提交成功后执行，没有事务就直接执行
+     */
+    private void runAfterCommit(Runnable task) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    task.run();
+                }
+            });
+        } else {
+            task.run();
+        }
     }
 
     private String randomCode() {

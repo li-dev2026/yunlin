@@ -30,8 +30,8 @@ import java.util.concurrent.TimeUnit;
 @RequiredArgsConstructor
 public class SeckillServiceImpl implements SeckillService {
 
-    // 支付超时时间（分钟）：延迟队列和payDeadline都用它；yml里面可以修改方便测试单关
-    @Value("30")
+    // 支付超时时间（分钟）：延迟队列、payDeadline 和兜底关单共用 yml 配置
+    @Value("${yunlin.order.pay-timeout-minutes:30}")
     private int payTimeoutMinutes;
 
     // 单个用户每秒点击最多5次，正常点击不会到达这个数量
@@ -39,9 +39,14 @@ public class SeckillServiceImpl implements SeckillService {
 
     private static final DefaultRedisScript<Long> SECKILL_SCRIPT = new DefaultRedisScript<>();
 
+    /** 落库失败回滚 Redis：库存 +1 并移除已抢标记，Lua 保证两条命令原子执行 */
+    private static final DefaultRedisScript<Long> ROLLBACK_SCRIPT = new DefaultRedisScript<>();
+
     static {
         SECKILL_SCRIPT.setLocation(new ClassPathResource("lua/seckill.lua"));
         SECKILL_SCRIPT.setResultType(Long.class);
+        ROLLBACK_SCRIPT.setLocation(new ClassPathResource("lua/rollback_seckill.lua"));
+        ROLLBACK_SCRIPT.setResultType(Long.class);
     }
 
     private final VoucherService voucherService;
@@ -118,8 +123,17 @@ public class SeckillServiceImpl implements SeckillService {
         return vo;
     }
     private void rollbackRedis(Long voucherId, Long userId) {
-        stringRedisTemplate.opsForValue().increment(RedisConstants.STOCK_VOUCHER_KEY + voucherId);
-        stringRedisTemplate.opsForSet().remove(RedisConstants.SECKILL_ORDER_KEY + voucherId, String.valueOf(userId));
+        try {
+            // 库存回补与移除用户放在一个 Lua 脚本里，避免只执行成功一半造成库存或资格不一致
+            stringRedisTemplate.execute(
+                    ROLLBACK_SCRIPT,
+                    List.of(RedisConstants.STOCK_VOUCHER_KEY + voucherId,
+                            RedisConstants.SECKILL_ORDER_KEY + voucherId),
+                    String.valueOf(userId));
+        } catch (Exception e) {
+            // 回滚 Redis 失败时不能覆盖原始业务异常，记日志由对账任务处理
+            log.error("秒杀落库失败后回滚 Redis 失败 voucherId={} userId={}", voucherId, userId, e);
+        }
     }
 
     private void pushDelayMessage(Long orderId) {

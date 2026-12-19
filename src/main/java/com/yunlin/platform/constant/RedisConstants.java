@@ -35,6 +35,7 @@ public class RedisConstants {
     public static final String SECKILL_ORDER_KEY = "seckill:order:";
     public static final String VOUCHER_CODE_KEY = "voucher:code:";
     public static final String ORDER_DELAY_QUEUE = "queue:order:delay";
+    public static final String ORDER_CODE_KEY = "order:code:";
 
     /* ---------------- 限流 ---------------- */
     public static final String LIMIT_API_KEY = "limit:api:";
@@ -45,6 +46,7 @@ public class RedisConstants {
     public static final String UV_SHOP_KEY = "uv:shop:";
     public static final String DAU_KEY = "dau:";
     public static final Duration STATS_TTL = Duration.ofDays(60);
+
 
     /* ---------------- AI ---------------- */
     public static final String AI_SUMMARY_KEY = "ai:summary:";

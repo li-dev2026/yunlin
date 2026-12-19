@@ -10,11 +10,15 @@ import com.yunlin.platform.exception.BusinessException;
 import com.yunlin.platform.mapper.*;
 import com.yunlin.platform.pojo.*;
 import com.yunlin.platform.service.ReviewService;
+import com.yunlin.platform.service.ShopCacheService;
 import com.yunlin.platform.vo.PageVO;
 import com.yunlin.platform.vo.ReviewVO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -37,7 +41,14 @@ public class ReviewServiceImpl extends ServiceImpl<ReviewMapper, Review> impleme
     private final VoucherMapper voucherMapper;
     private final ShopMapper shopMapper;
     private final UserMapper userMapper;
+    private final ShopCacheService shopCacheService;
+
+    /**
+     * 新增评价与刷新门店平均分放在同一个事务里，
+     * 事务提交后清理门店缓存，详情页下一次访问会读到新的评分。
+     */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void create(ReviewCreateDTO dto) {
         Long userId = CurrentHolder.requireUserId();
         VoucherOrder order = orderMapper.selectById(dto.getOrderId());
@@ -72,7 +83,10 @@ public class ReviewServiceImpl extends ServiceImpl<ReviewMapper, Review> impleme
         }
 
         // 评分变了，顺手刷新门店平均分，详情页不用再算一遍
-        refreshShopRating(voucher.getShopId());
+        Long shopId = voucher.getShopId();
+        refreshShopRating(shopId);
+        // 提交后清门店缓存，避免回滚了缓存却被清掉、或缓存里残留旧评分
+        runAfterCommit(() -> shopCacheService.evict(shopId));
     }
 
     @Override
@@ -100,7 +114,9 @@ public class ReviewServiceImpl extends ServiceImpl<ReviewMapper, Review> impleme
 
     @Override
     public List<ReviewVO> latest(Long shopId, int limit) {
-        List<Review> reviews = reviewMapper.selectLatest(shopId, Math.max(1, limit));
+        // 给条数加上限，避免调用方传入极大值一次拉出全部评价
+        int size = Math.min(Math.max(1, limit), 20);
+        List<Review> reviews = reviewMapper.selectLatest(shopId, size);
         Map<Long, User> userMap = loadUsers(reviews.stream().map(Review::getUserId).distinct().toList());
         return reviews.stream().map(r -> toVO(r, userMap.get(r.getUserId()))).toList();
     }
@@ -135,5 +151,18 @@ public class ReviewServiceImpl extends ServiceImpl<ReviewMapper, Review> impleme
             vo.setAvatar(user.getAvatar());
         }
         return vo;
+    }
+
+    private void runAfterCommit(Runnable task) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    task.run();
+                }
+            });
+        } else {
+            task.run();
+        }
     }
 }

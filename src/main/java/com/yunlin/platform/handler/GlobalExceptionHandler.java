@@ -2,12 +2,15 @@ package com.yunlin.platform.handler;
 
 import com.yunlin.platform.common.Result;
 import com.yunlin.platform.exception.BusinessException;
+import com.yunlin.platform.exception.UnauthorizedException;
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import java.util.List;
@@ -26,6 +29,13 @@ public class GlobalExceptionHandler {
     public Result handleBusiness(BusinessException e){
         log.warn("业务异常 code={} msg={}", e.getCode(), e.getMessage());
         return Result.error(e.getCode(), e.getMessage());
+    }
+
+    // 未登录：返回 HTTP 401，和拦截器保持同一种响应语义
+    @ExceptionHandler(UnauthorizedException.class)
+    @ResponseStatus(HttpStatus.UNAUTHORIZED)
+    public Result<Void> handleUnauthorized(UnauthorizedException e) {
+        return Result.error(401, e.getMessage());
     }
 
     // 数据校验失败

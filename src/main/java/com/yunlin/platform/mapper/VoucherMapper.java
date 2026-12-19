@@ -30,6 +30,7 @@ public interface VoucherMapper extends BaseMapper<Voucher> {
     /**
      * 查询门店在售团购，按价格升序
      */
-    @Select("SELECT * FROM voucher WHERE shop_id = #{shopId} AND status = 1 ORDER BY price")
+    @Select("SELECT * FROM voucher WHERE shop_id = #{shopId} AND status = 1 " +
+            "AND begin_time <= NOW() AND end_time >= NOW() ORDER BY price")
     List<Voucher> selectOnSaleByShop(@Param("shopId") Long shopId);
 }

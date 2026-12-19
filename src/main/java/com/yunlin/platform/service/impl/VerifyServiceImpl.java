@@ -11,6 +11,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
 
@@ -24,6 +27,7 @@ public class VerifyServiceImpl implements VerifyService {
     private final ShopMapper shopMapper;
     private final UserMapper userMapper;
     private final StringRedisTemplate stringRedisTemplate;
+    @Transactional(rollbackFor = Exception.class)
     @Override
     public VerifyVO verify(String code, Long operatorId) {
         // 1. 券码换成订单号，券码只在 Redis 里，过期就真的找不到了
@@ -81,6 +85,17 @@ public class VerifyServiceImpl implements VerifyService {
             // 走到这里说明同一张券被并发核销，状态已经推进过一次，直接当作已核销
             throw new BusinessException("该券已核销");
         }
+        // 事务提交成功后再清理券码缓存，避免事务回滚把还能用的券码删掉
+        Long finalOrderId = orderId;
+        String finalCode = code;
+        runAfterCommit(() -> {
+            try {
+                stringRedisTemplate.delete(RedisConstants.VOUCHER_CODE_KEY + finalCode);
+                stringRedisTemplate.delete(RedisConstants.ORDER_CODE_KEY + finalOrderId);
+            } catch (Exception e) {
+                log.warn("核销后清理券码缓存失败 code={} orderId={}", finalCode, finalOrderId, e);
+            }
+        });
 
         VerifyVO vo = new VerifyVO();
         vo.setOrderId(String.valueOf(orderId));
@@ -91,5 +106,18 @@ public class VerifyServiceImpl implements VerifyService {
         vo.setOperatorName(operator.getNickname());
         log.info("核销成功 orderId={} shopId={} operator={}", orderId, shop.getId(), operatorId);
         return vo;
+    }
+
+    private void runAfterCommit(Runnable task) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    task.run();
+                }
+            });
+        } else {
+            task.run();
+        }
     }
 }

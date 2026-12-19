@@ -3,8 +3,8 @@ spring:
     name: yunlin
   datasource:
     url: jdbc:mysql://localhost:3306/yunlin
-    username: root
-    password: 123456 #mysql密码示例
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:}
   data:
     redis:
       host: localhost
@@ -17,9 +17,18 @@ spring:
 mybatis-plus:
   configuration:
     log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+springdoc:
+  api-docs:
+    enabled: true
+    path: /v3/api-docs
+  swagger-ui:
+    enabled: true
+    path: /swagger-ui.html
 yunlin:
   ai:
     base-url: .... # 自己的大模型路径
     model: qwen-plus
     api-key: ${DASHSCOPE_API_KEY:}
     timeout-ms: 8000
+  order:
+    pay-timeout-minutes: 30
